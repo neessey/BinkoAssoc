@@ -6,7 +6,7 @@ import { useState, useEffect } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
-    LayoutDashboard, Building2, MessageSquare, CalendarCheck,
+    LayoutDashboard, Building2, Building, MessageSquare, CalendarCheck,
     FileText, Settings, LogOut, Menu, X, ChevronRight, Bell,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -57,6 +57,7 @@ export default function AdminLayoutClient({
     const navItems = [
         { href: "/admin", icon: LayoutDashboard, label: "Vue d'ensemble", badge: 0 },
         { href: "/admin/biens", icon: Building2, label: "Biens", badge: 0 },
+        { href: "/admin/residences", icon: Building, label: "Résidences", badge: 0 },
         { href: "/admin/messages", icon: MessageSquare, label: "Messages", badge: newMessages },
         { href: "/admin/visites", icon: CalendarCheck, label: "Visites", badge: newVisites },
         { href: "/admin/dossiers", icon: FileText, label: "Dossiers", badge: 0 },

@@ -8,10 +8,13 @@ import { adminDb } from "@/lib/firebase/admin"
 import { requireAdmin } from "@/lib/server/session"
 import { deleteImages, signImageUpload, type UploadSignature } from "@/lib/server/cloudinary"
 import { ourPublicId } from "@/lib/cloudinary-url"
-import { serializeDoc, toProperty } from "@/lib/server/serialize"
+import { serializeDoc, toProperty, toResidence } from "@/lib/server/serialize"
+import { readGestionStatus, syncGestion, type SyncSummary } from "@/lib/server/gestion"
+import { rateLimit } from "@/lib/server/rate-limit"
 import { firestoreId, propertySchema } from "@/lib/validation"
 import type {
-    ContactMessage, Dossier, DossierStatus, MessageStatus, Property, VisitRequest, VisitStatus,
+    ContactMessage, Dossier, DossierStatus, GestionSyncStatus, MessageStatus, Property, Residence,
+    VisitRequest, VisitStatus,
 } from "@/types/database"
 
 type Result = { success: true } | { success: false; error: string }
@@ -77,7 +80,20 @@ export async function adminSaveProperty(propertyId: string | null, input: unknow
             const ref = col.doc(id(propertyId))
             const before = await ref.get()
             if (!before.exists) return { success: false, error: "Bien introuvable." }
-            await ref.update({ ...data, updated_at: FieldValue.serverTimestamp() })
+            if (before.get("source") === "gestion") {
+                // Bien importé : titre, adresse, commune, type et loyer viennent de l'application
+                // de gestion et seraient écrasés au prochain import. On ne garde que le complément.
+                const { title, location, quartier, type, price, price_label, available, ...extra } = data
+                void title; void location; void quartier; void type; void price; void price_label
+                await ref.update({
+                    ...extra,
+                    hidden: !available,
+                    available: available && before.get("in_feed") === true,
+                    updated_at: FieldValue.serverTimestamp(),
+                })
+            } else {
+                await ref.update({ ...data, updated_at: FieldValue.serverTimestamp() })
+            }
             // Supprime chez Cloudinary les photos retirées du bien.
             const old = toProperty(before)
             await deleteImages([...old.images, old.thumbnail ?? ""].filter((u) => u && !images.includes(u)))
@@ -104,10 +120,17 @@ export async function adminSetPropertyFlags(
     const parsed = z.object({ available: z.boolean().optional(), featured: z.boolean().optional() }).strict().safeParse(flags)
     if (!parsed.success) return { success: false, error: "Valeur invalide" }
     try {
-        await adminDb().collection("properties").doc(id(propertyId)).update({
-            ...parsed.data,
-            updated_at: FieldValue.serverTimestamp(),
-        })
+        const ref = adminDb().collection("properties").doc(id(propertyId))
+        const update: Record<string, unknown> = { ...parsed.data, updated_at: FieldValue.serverTimestamp() }
+        if (parsed.data.available !== undefined) {
+            const snap = await ref.get()
+            if (snap.get("source") === "gestion") {
+                // Un bien importé n'est visible que s'il est libre ET non masqué par l'admin.
+                update.hidden = !parsed.data.available
+                update.available = parsed.data.available && snap.get("in_feed") === true
+            }
+        }
+        await ref.update(update)
         return { success: true }
     } catch (err) {
         return fail("adminSetPropertyFlags", err)
@@ -119,6 +142,9 @@ export async function adminDeleteProperty(propertyId: string): Promise<Result> {
     try {
         const ref = adminDb().collection("properties").doc(id(propertyId))
         const snap = await ref.get()
+        if (snap.get("source") === "gestion") {
+            return { success: false, error: "Ce bien vient de l'application de gestion : masquez-le plutôt que de le supprimer." }
+        }
         await ref.delete()
         if (snap.exists) {
             const p = toProperty(snap)
@@ -128,6 +154,58 @@ export async function adminDeleteProperty(propertyId: string): Promise<Result> {
     } catch (err) {
         return fail("adminDeleteProperty", err)
     }
+}
+
+// ─── Application de gestion : résidences et synchronisation ─
+export async function adminListResidences(): Promise<{ residences: Residence[]; status: GestionSyncStatus }> {
+    await requireAdmin()
+    const [snap, status] = await Promise.all([
+        adminDb().collection("residences").get(),
+        readGestionStatus(),
+    ])
+    const residences = snap.docs.map(toResidence)
+        .sort((a, b) => Number(b.in_feed) - Number(a.in_feed) || a.nom.localeCompare(b.nom, "fr"))
+    return { residences, status }
+}
+
+const residenceSchema = z.object({
+    description: z.string().trim().max(10000).optional().nullable().transform((v) => (v ? v : null)),
+    images: z.array(z.string().trim().max(2048)).max(30).default([]),
+    thumbnail: z.string().trim().max(2048).optional().nullable().or(z.literal("")).transform((v) => (v ? v : null)),
+})
+
+export async function adminSaveResidence(residenceId: string, input: unknown): Promise<Result> {
+    await requireAdmin()
+    const parsed = residenceSchema.safeParse(input)
+    if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Formulaire invalide" }
+    const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME
+    const { images, description } = parsed.data
+    if (images.some((u) => !ourPublicId(u, cloudName))) {
+        return { success: false, error: "Une des photos n'a pas été envoyée via le panel." }
+    }
+    const thumbnail = parsed.data.thumbnail && images.includes(parsed.data.thumbnail) ? parsed.data.thumbnail : images[0] ?? null
+    try {
+        const ref = adminDb().collection("residences").doc(id(residenceId))
+        const before = await ref.get()
+        if (!before.exists) return { success: false, error: "Résidence introuvable." }
+        await ref.update({ description, images, thumbnail, updated_at: FieldValue.serverTimestamp() })
+        const old = toResidence(before)
+        await deleteImages([...old.images, old.thumbnail ?? ""].filter((u) => u && !images.includes(u)))
+        return { success: true }
+    } catch (err) {
+        return fail("adminSaveResidence", err)
+    }
+}
+
+export async function adminSyncGestion(): Promise<
+    { success: true; summary: SyncSummary } | { success: false; error: string }
+> {
+    await requireAdmin()
+    if (!(await rateLimit("gestion-sync", 6, 600))) {
+        return { success: false, error: "Trop de synchronisations rapprochées. Réessayez dans quelques minutes." }
+    }
+    const result = await syncGestion()
+    return result.ok ? { success: true, summary: result.summary } : { success: false, error: result.error }
 }
 
 // ─── Messages ────────────────────────────────────────────────

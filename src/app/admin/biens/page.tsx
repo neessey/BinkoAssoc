@@ -38,6 +38,9 @@ export default function AdminBiens() {
     const [form, setForm] = useState(getEmptyForm())
     const [saving, setSaving] = useState(false)
     const [deleteId, setDeleteId] = useState<string | null>(null)
+    // Bien importé de l'application de gestion : titre, adresse, commune, type et loyer verrouillés.
+    const editing = editId ? properties.find((p) => p.id === editId) : undefined
+    const locked = editing?.source === "gestion"
 
     async function loadProperties() {
         setLoading(true)
@@ -224,6 +227,11 @@ export default function AdminBiens() {
                                                 />
                                                 <div className="min-w-0">
                                                     <p className="text-sm font-medium text-foreground truncate max-w-48">{p.title}</p>
+                                                    {p.source === "gestion" && (
+                                                        <span className="inline-block mt-0.5 px-1.5 py-px text-[9px] uppercase tracking-wider border border-sky-400/40 text-sky-600 bg-sky-500/5" title="Importé de l'application de gestion">
+                                                            Gestion · {p.gestion?.appart_nom}
+                                                        </span>
+                                                    )}
                                                     <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
                                                         <MapPin className="w-3 h-3 text-red shrink-0" />
                                                         <span className="truncate max-w-36">{p.location}</span>
@@ -242,7 +250,7 @@ export default function AdminBiens() {
                                             </span>
                                         </td>
                                         <td className="px-6 py-4">
-                                            <p className="text-sm text-red font-medium">{p.price_label || `${p.price.toLocaleString("fr-FR")} FCFA`}</p>
+                                            <p className="text-sm text-red font-medium whitespace-nowrap">{p.price_label || `${p.price.toLocaleString("fr-FR")} FCFA`}</p>
                                         </td>
                                         <td className="px-6 py-4">
                                             <p className="text-xs text-muted-foreground">{p.beds}ch · {p.toilet}wc</p>
@@ -255,7 +263,7 @@ export default function AdminBiens() {
                                                         ? "border-emerald-400/30 text-emerald-600 bg-emerald-500/5"
                                                         : "border-border text-muted-foreground"
                                                 )}>
-                                                    {p.available ? "Disponible" : "Indispo."}
+                                                    {p.available ? "Disponible" : p.source === "gestion" && !p.in_feed ? "Occupé" : "Masqué"}
                                                 </span>
                                                 {p.featured && (
                                                     <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
@@ -284,12 +292,14 @@ export default function AdminBiens() {
                                                 >
                                                     <Edit2 className="w-3.5 h-3.5" />
                                                 </button>
-                                                <button
-                                                    onClick={() => setDeleteId(p.id)}
-                                                    className="w-7 h-7 flex items-center justify-center border border-border text-muted-foreground hover:border-rose-500 hover:text-rose-500 transition-colors"
-                                                >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
+                                                {p.source !== "gestion" && (
+                                                    <button
+                                                        onClick={() => setDeleteId(p.id)}
+                                                        className="w-7 h-7 flex items-center justify-center border border-border text-muted-foreground hover:border-rose-500 hover:text-rose-500 transition-colors"
+                                                    >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                )}
                                             </div>
                                         </td>
                                     </tr>
@@ -317,6 +327,14 @@ export default function AdminBiens() {
                         </div>
 
                         <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto">
+                            {locked && (
+                                <p className="text-xs leading-relaxed text-sky-700 bg-sky-500/5 border border-sky-400/30 px-3 py-2">
+                                    Ce bien vient de l&apos;application de gestion de l&apos;agence : titre, adresse, commune et loyer
+                                    y sont mis à jour chaque jour. Ajoutez ici les photos, la description et les détails.
+                                    Sans photo, celles de la résidence sont utilisées.
+                                </p>
+                            )}
+                            <fieldset disabled={locked} className="space-y-5">
                             <div className="grid md:grid-cols-2 gap-4">
                                 <Field label="Titre *">
                                     <input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })}
@@ -349,6 +367,7 @@ export default function AdminBiens() {
                                 <input value={form.price_label} onChange={e => setForm({ ...form, price_label: e.target.value })}
                                     className={inputCls} placeholder="Ex: 850 000 FCFA/mois" />
                             </Field>
+                            </fieldset>
                             <div className="grid grid-cols-3 gap-4">
                                 <Field label="Chambres">
                                     <input type="number" value={form.beds} onChange={e => setForm({ ...form, beds: e.target.value })}
@@ -442,7 +461,7 @@ export default function AdminBiens() {
     )
 }
 
-const inputCls = "w-full bg-background border border-border px-3 py-2.5 text-sm text-foreground focus:border-red focus:outline-none transition-colors"
+const inputCls = "w-full bg-background border border-border px-3 py-2.5 text-sm text-foreground focus:border-red focus:outline-none transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
     return (

@@ -1,6 +1,6 @@
 import "server-only"
 import { Timestamp, type DocumentSnapshot } from "firebase-admin/firestore"
-import type { Property } from "@/types/database"
+import type { GestionRef, Property, Residence } from "@/types/database"
 
 /** Convertit un document Firestore en objet simple (Timestamps → ISO) transmissible au client. */
 export function serializeDoc<T>(snap: DocumentSnapshot): T {
@@ -42,6 +42,37 @@ export function toProperty(snap: DocumentSnapshot): Property {
         available: d.available !== false,
         city: (d.city as string) ?? "Abidjan",
         country: (d.country as string) ?? "Côte d'Ivoire",
+        source: d.source === "gestion" ? "gestion" : "manuel",
+        gestion: toGestionRef(d.gestion),
+        in_feed: d.in_feed === true,
+        hidden: d.hidden === true,
+    }
+}
+
+function toGestionRef(v: unknown): GestionRef | null {
+    if (!v || typeof v !== "object") return null
+    const g = v as Record<string, unknown>
+    return {
+        resid_id: String(g.resid_id ?? ""),
+        resid_nom: String(g.resid_nom ?? ""),
+        appart_id: String(g.appart_id ?? ""),
+        appart_nom: String(g.appart_nom ?? ""),
+        pieces: num(g.pieces),
+    }
+}
+
+export function toResidence(snap: DocumentSnapshot): Residence {
+    const d = serializeDoc<Record<string, unknown>>(snap)
+    return {
+        id: snap.id,
+        nom: (d.nom as string) ?? "",
+        commune: (d.commune as string) ?? "",
+        adresse: (d.adresse as string) ?? "",
+        in_feed: d.in_feed === true,
+        appart_count: num(d.appart_count),
+        description: (d.description as string | null) ?? null,
+        images: Array.isArray(d.images) ? (d.images as string[]) : [],
+        thumbnail: (d.thumbnail as string | null) ?? null,
     }
 }
 

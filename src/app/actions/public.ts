@@ -6,7 +6,7 @@
 import { FieldValue } from "firebase-admin/firestore"
 import { adminDb } from "@/lib/firebase/admin"
 import { rateLimit } from "@/lib/server/rate-limit"
-import { sortProperties, toProperty } from "@/lib/server/serialize"
+import { sortProperties, toProperty, toResidence } from "@/lib/server/serialize"
 import { contactSchema, dossierSchema, firestoreId, visitSchema } from "@/lib/validation"
 import type { Property, PropertySummary } from "@/types/database"
 
@@ -19,10 +19,32 @@ const TOO_MANY = "Trop de demandes envoyées. Merci de réessayer dans quelques 
 export async function listPublicProperties(): Promise<Property[]> {
     try {
         const snap = await adminDb().collection("properties").where("available", "==", true).get()
-        return sortProperties(snap.docs.map(toProperty))
+        const list = snap.docs.map(toProperty)
+        await fillFromResidences(list)
+        return sortProperties(list)
     } catch (err) {
         console.error("listPublicProperties:", (err as Error).message)
         return []
+    }
+}
+
+/**
+ * Les appartements importés de l'application de gestion reprennent les photos et la
+ * description de leur résidence tant qu'aucune photo propre n'a été ajoutée dans l'admin.
+ */
+async function fillFromResidences(list: Property[]) {
+    const needs = list.filter((p) => p.gestion && (p.images.length === 0 || !p.description))
+    if (needs.length === 0) return
+    const snap = await adminDb().collection("residences").get()
+    const residences = new Map(snap.docs.map((d) => [d.id, toResidence(d)]))
+    for (const p of needs) {
+        const r = residences.get(p.gestion!.resid_id)
+        if (!r) continue
+        if (p.images.length === 0 && r.images.length > 0) {
+            p.images = r.images
+            p.thumbnail = r.thumbnail && r.images.includes(r.thumbnail) ? r.thumbnail : r.images[0]
+        }
+        if (!p.description && r.description) p.description = r.description
     }
 }
 

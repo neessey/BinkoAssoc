@@ -4,6 +4,23 @@
 
 export type PropertyType = "location" | "vente" | "meuble"
 
+/**
+ * Origine d'un bien :
+ * - "manuel"  : créé dans l'admin du site (ex. biens à vendre) ;
+ * - "gestion" : importé chaque jour depuis l'application de gestion de l'agence.
+ *   L'import ne met à jour que titre, adresse, commune, loyer, pièces et disponibilité ;
+ *   photos, description et détails ajoutés dans l'admin ne sont jamais écrasés.
+ */
+export type PropertySource = "manuel" | "gestion"
+
+export interface GestionRef {
+    resid_id: string
+    resid_nom: string
+    appart_id: string
+    appart_nom: string
+    pieces: number
+}
+
 export interface Property {
     id: string
     created_at: string
@@ -29,6 +46,38 @@ export interface Property {
     available: boolean
     city: string
     country: string
+    source: PropertySource
+    /** Renseigné uniquement pour les biens importés de l'application de gestion. */
+    gestion: GestionRef | null
+    /** Présent dans la dernière liste reçue de l'application de gestion (appartement libre). */
+    in_feed: boolean
+    /** Masqué volontairement par l'admin (biens importés). */
+    hidden: boolean
+}
+
+/** Résidence reçue de l'application de gestion, complétée dans l'admin (photos, texte). */
+export interface Residence {
+    id: string
+    nom: string
+    commune: string
+    adresse: string
+    in_feed: boolean
+    appart_count: number
+    description: string | null
+    images: string[]
+    thumbnail: string | null
+}
+
+export interface GestionSyncStatus {
+    configured: boolean
+    ok: boolean | null
+    at: string | null
+    last_success_at: string | null
+    residences: number
+    apartments: number
+    added: number
+    removed: number
+    error: string | null
 }
 
 /** Version allégée renvoyée aux pages publiques de formulaire. */

@@ -48,8 +48,32 @@ npm install
 npm run dev
 ```
 
+## Application de gestion de l'agence
+L'application de gestion (outil interne de l'agence, PHP + MariaDB) fournit via une API
+la liste des résidences et de leurs **appartements libres** (JSON). Le site la lit **une fois par jour**
+et l'enregistre dans Firestore : les visiteurs ne sollicitent jamais l'application de gestion.
+
+- **Tâche planifiée** : `vercel.json` appelle `/api/cron/gestion` chaque jour à 05:00 (heure d'Abidjan).
+  La route n'accepte que l'en-tête `Authorization: Bearer <CRON_SECRET>` envoyé par Vercel.
+- **Synchronisation manuelle** : *Admin > Résidences > Synchroniser maintenant*.
+- **Correspondance** : chaque appartement devient le bien `gestion-<appart_id>` (type location,
+  titre « Appartement N pièces — Résidence », loyer mensuel, commune comme quartier).
+- **Ce que l'import met à jour** : titre, adresse, commune, loyer, pièces, disponibilité. Jamais les photos,
+  la description ou les détails saisis dans l'admin.
+- **Appartement absent de la liste** (occupé) : masqué, rien n'est supprimé. Il réapparaît s'il se libère.
+- **Photos** : celles de la résidence (*Admin > Résidences*) servent aux appartements sans photo propre.
+- **Garde-fous** : réponse invalide, format inattendu ou liste vide → rien n'est modifié, l'erreur s'affiche
+  dans *Admin > Résidences*. HTTPS obligatoire, pas de redirection suivie, délai de 20 s, 5 Mo maximum.
+- **Format attendu** :
+  ```json
+  { "data_residence": [ { "resid_id": "1", "resid_nom": "…", "resid_commune": "…", "resid_adresse": "…",
+      "data_appart": [ { "appart_id": "1", "appart_nom": "A1", "appart_nbre_piece": "3", "appart_loyer": "150000" } ] } ] }
+  ```
+
 ## Collections Firestore
-- `properties` : biens (`available`, `featured`, `images[]`, `thumbnail`…)
+- `properties` : biens (`available`, `featured`, `images[]`, `thumbnail`…). `source` vaut `manuel` (créé dans l'admin) ou `gestion` (importé)
+- `residences` : résidences importées de l'application de gestion, complétées dans l'admin (photos, description)
+- `_meta/gestion_sync` : état du dernier import
 - `contact_messages` : messages (`nouveau` → `lu` → `traité` → `archivé`)
 - `visit_requests` : demandes de visite (`en_attente`, `confirmée`, `annulée`)
 - `dossiers` : dossiers de candidature (`en_attente`, `en_cours`, `validé`, `refusé`)
